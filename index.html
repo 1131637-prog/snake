@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>卡通蛇冒險 - 炫彩漸層版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #1a1a2e;
+            color: #ffffff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8);
+            border-radius: 24px;
+            overflow: hidden;
+            border: 8px solid #16213e;
+            background-color: #0f3460;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .ui-panel {
+            text-align: center;
+            margin-bottom: 1.5rem;
+            z-index: 5;
+        }
+
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 52, 96, 0.96);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            pointer-events: auto;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .btn {
+            color: #1a1a2e;
+            padding: 15px 40px;
+            border-radius: 50px;
+            font-size: 1.4rem;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            border: none;
+        }
+
+        .btn-simple { background: #4ecca3; box-shadow: 0 6px 15px rgba(78, 204, 163, 0.4); }
+        .btn-hard { background: #e94560; color: white; box-shadow: 0 6px 15px rgba(233, 69, 96, 0.4); }
+        
+        .btn:hover { transform: scale(1.08); filter: brightness(1.1); }
+
+        .controls-hint {
+            margin-top: 25px;
+            font-size: 1rem;
+            color: #94a3b8;
+            background: rgba(0,0,0,0.4);
+            padding: 15px 30px;
+            border-radius: 20px;
+            line-height: 1.6;
+        }
+
+        .mode-badge {
+            font-size: 0.9rem;
+            padding: 4px 15px;
+            border-radius: 12px;
+            margin-top: 10px;
+            display: inline-block;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui-panel">
+        <h1 class="text-5xl font-black mb-2 text-pink-500 italic tracking-tighter drop-shadow-lg">SNAKE GO!</h1>
+        <div class="flex gap-8 justify-center text-2xl">
+            <div class="bg-gray-800 px-6 py-2 rounded-full border border-gray-600 shadow-inner">分數: <span id="score" class="text-yellow-400 font-mono">0</span></div>
+            <div class="bg-gray-800 px-6 py-2 rounded-full border border-gray-600 shadow-inner">最高: <span id="high-score" class="text-green-400 font-mono">0</span></div>
+        </div>
+        <div id="mode-display" class="mode-badge bg-green-500 text-white shadow-md">簡單模式：可穿牆</div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="snakeCanvas"></canvas>
+        
+        <div id="overlay">
+            <h2 id="status-text" class="text-4xl font-bold mb-4 text-white">準備好了嗎？</h2>
+            <p id="final-score" class="text-2xl hidden mb-5 text-yellow-300 bg-black/30 px-6 py-2 rounded-full">你的分數: 0</p>
+            
+            <div class="btn-group">
+                <button class="btn btn-simple" onclick="startGame('simple')">輕鬆簡單</button>
+                <button class="btn btn-hard" onclick="startGame('hard')">極限困難</button>
+            </div>
+
+            <div class="controls-hint text-center">
+                ⌨️ 使用鍵盤 <span class="text-white font-bold">[方向鍵]</span> 控制蛇的移動<br>
+                🟢 簡單：漫步速度、具備穿牆超能力<br>
+                🔴 困難：快速衝刺、撞牆挑戰結束
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('snakeCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const highScoreElement = document.getElementById('high-score');
+        const modeDisplay = document.getElementById('mode-display');
+        const overlay = document.getElementById('overlay');
+        const statusText = document.getElementById('status-text');
+        const finalScoreDisplay = document.getElementById('final-score');
+
+        const gridSize = 20;
+        let tileCount;
+        let snake = [];
+        let food = { x: 5, y: 5 };
+        let dx = 0;
+        let dy = -1;
+        let nextDx = 0;
+        let nextDy = -1;
+        let score = 0;
+        let highScore = localStorage.getItem('snakeHighScore') || 0;
+        
+        let gameMode = 'simple';
+        let gameSpeed = 180; 
+        let gameLoop = null;
+        let isPaused = true;
+
+        highScoreElement.textContent = highScore;
+
+        function resizeCanvas() {
+            const size = Math.min(window.innerWidth - 60, window.innerHeight - 300, 600);
+            canvas.width = size - (size % gridSize);
+            canvas.height = size - (size % gridSize);
+            tileCount = canvas.width / gridSize;
+            drawStaticFrame();
+        }
+
+        function drawStaticFrame() {
+            ctx.fillStyle = '#0f3460';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function initGame(mode) {
+            gameMode = mode;
+            tileCount = canvas.width / gridSize;
+            const center = Math.floor(tileCount / 2);
+            snake = [
+                { x: center, y: center },
+                { x: center, y: center + 1 },
+                { x: center, y: center + 2 },
+                { x: center, y: center + 3 },
+                { x: center, y: center + 4 }
+            ];
+            dx = 0;
+            dy = -1;
+            nextDx = 0;
+            nextDy = -1;
+            score = 0;
+            
+            if (mode === 'simple') {
+                gameSpeed = 180;
+                modeDisplay.textContent = "簡單模式：可穿牆";
+                modeDisplay.className = "mode-badge bg-green-500 text-white shadow-md";
+            } else {
+                gameSpeed = 120;
+                modeDisplay.textContent = "困難模式：不可撞牆";
+                modeDisplay.className = "mode-badge bg-red-500 text-white shadow-md";
+            }
+
+            scoreElement.textContent = score;
+            placeFood();
+        }
+
+        function startGame(mode) {
+            initGame(mode);
+            overlay.style.display = 'none';
+            isPaused = false;
+            runGameLoop();
+        }
+
+        function runGameLoop() {
+            if (gameLoop) clearTimeout(gameLoop);
+            if (isPaused) return;
+            
+            dx = nextDx;
+            dy = nextDy;
+            
+            draw();
+            gameLoop = setTimeout(runGameLoop, gameSpeed);
+        }
+
+        function gameOver() {
+            isPaused = true;
+            if (gameLoop) clearTimeout(gameLoop);
+            gameLoop = null;
+            statusText.textContent = "挑戰結束！";
+            finalScoreDisplay.textContent = `最終分數: ${score}`;
+            finalScoreDisplay.classList.remove('hidden');
+            overlay.style.display = 'flex';
+            if (score > highScore) {
+                highScore = score;
+                localStorage.setItem('snakeHighScore', highScore);
+                highScoreElement.textContent = highScore;
+            }
+        }
+
+        function placeFood() {
+            food.x = Math.floor(Math.random() * tileCount);
+            food.y = Math.floor(Math.random() * tileCount);
+            for (let part of snake) {
+                if (part.x === food.x && part.y === food.y) {
+                    placeFood(); return;
+                }
+            }
+        }
+
+        // 輔助函數：計算漸層顏色
+        function getSnakeBodyColor(index, total, mode) {
+            const ratio = index / total;
+            if (mode === 'simple') {
+                // 綠色漸層 (從亮綠到深綠)
+                const r = Math.floor(78 + (22 - 78) * ratio);
+                const g = Math.floor(204 + (89 - 204) * ratio);
+                const b = Math.floor(163 + (68 - 163) * ratio);
+                return `rgb(${r}, ${g}, ${b})`;
+            } else {
+                // 紅色漸層 (從亮紅到深紫)
+                const r = Math.floor(233 + (100 - 233) * ratio);
+                const g = Math.floor(69 + (20 - 69) * ratio);
+                const b = Math.floor(96 + (150 - 96) * ratio);
+                return `rgb(${r}, ${g}, ${b})`;
+            }
+        }
+
+        function draw() {
+            let nextX = snake[0].x + dx;
+            let nextY = snake[0].y + dy;
+
+            if (gameMode === 'simple') {
+                if (nextX < 0) nextX = tileCount - 1;
+                else if (nextX >= tileCount) nextX = 0;
+                if (nextY < 0) nextY = tileCount - 1;
+                else if (nextY >= tileCount) nextY = 0;
+            } else {
+                if (nextX < 0 || nextX >= tileCount || nextY < 0 || nextY >= tileCount) {
+                    gameOver(); return;
+                }
+            }
+
+            const head = { x: nextX, y: nextY };
+            
+            for (let i = 0; i < snake.length; i++) {
+                if (head.x === snake[i].x && head.y === snake[i].y) {
+                    gameOver(); return;
+                }
+            }
+
+            snake.unshift(head);
+            if (head.x === food.x && head.y === food.y) {
+                score += 10;
+                scoreElement.textContent = score;
+                placeFood();
+                const speedStep = gameMode === 'hard' ? 4 : 2;
+                if (gameSpeed > 60) gameSpeed -= speedStep;
+            } else {
+                snake.pop();
+            }
+            
+            ctx.fillStyle = '#0f3460';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 背景格線
+            ctx.strokeStyle = gameMode === 'hard' ? '#1a2a4a' : '#16213e';
+            ctx.lineWidth = 1;
+            for(let i=0; i<=canvas.width; i+=gridSize) {
+                ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,canvas.height); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(0,i); ctx.lineTo(canvas.width,i); ctx.stroke();
+            }
+
+            // 食物 (卡通小球)
+            ctx.fillStyle = '#ff9f43';
+            ctx.beginPath();
+            ctx.arc(food.x * gridSize + gridSize/2, food.y * gridSize + gridSize/2, gridSize/2 - 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+            ctx.beginPath();
+            ctx.arc(food.x * gridSize + gridSize/3, food.y * gridSize + gridSize/3, gridSize/6, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 繪製蛇
+            snake.forEach((part, index) => {
+                const isHead = index === 0;
+                
+                // 使用漸層色
+                ctx.fillStyle = getSnakeBodyColor(index, snake.length, gameMode);
+                
+                ctx.beginPath();
+                // 身體大小微調：越往尾巴稍微變細一點點，更有流線感
+                const radiusShrink = (index / snake.length) * 2;
+                ctx.arc(part.x * gridSize + gridSize/2, part.y * gridSize + gridSize/2, (gridSize/2 - 1) - radiusShrink, 0, Math.PI * 2);
+                ctx.fill();
+
+                if (isHead) {
+                    const eyeSize = 4;
+                    ctx.fillStyle = 'white';
+                    let ex1, ey1, ex2, ey2;
+                    if (dx === 1) { ex1 = ex2 = part.x * gridSize + gridSize - 6; ey1 = part.y * gridSize + 6; ey2 = part.y * gridSize + gridSize - 6; }
+                    else if (dx === -1) { ex1 = ex2 = part.x * gridSize + 6; ey1 = part.y * gridSize + 6; ey2 = part.y * gridSize + gridSize - 6; }
+                    else if (dy === -1) { ey1 = ey2 = part.y * gridSize + 6; ex1 = part.x * gridSize + 6; ex2 = part.x * gridSize + gridSize - 6; }
+                    else { ey1 = ey2 = part.y * gridSize + gridSize - 6; ex1 = part.x * gridSize + 6; ex2 = part.x * gridSize + gridSize - 6; }
+                    
+                    ctx.beginPath(); ctx.arc(ex1, ey1, eyeSize, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(ex2, ey2, eyeSize, 0, Math.PI * 2); ctx.fill();
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath(); ctx.arc(ex1 + dx*1.5, ey1 + dy*1.5, eyeSize/2, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(ex2 + dx*1.5, ey2 + dy*1.5, eyeSize/2, 0, Math.PI * 2); ctx.fill();
+                }
+            });
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if (isPaused) return;
+            if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code)) e.preventDefault();
+            switch (e.key) {
+                case 'ArrowUp': if (dy === 0) { nextDx = 0; nextDy = -1; } break;
+                case 'ArrowDown': if (dy === 0) { nextDx = 0; nextDy = 1; } break;
+                case 'ArrowLeft': if (dx === 0) { nextDx = -1; nextDy = 0; } break;
+                case 'ArrowRight': if (dx === 0) { nextDx = 1; nextDy = 0; } break;
+            }
+        });
+
+        window.onload = resizeCanvas;
+        window.onresize = resizeCanvas;
+    </script>
+</body>
+</html>
